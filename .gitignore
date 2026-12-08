@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+!user-app/src-tauri/keys/ed25519_public.pem
+
+# Build outputs
+dist/
+build/
+coverage/
+target/
+user-app/dist/
+admin-app/dist/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+
+# Local QA checklist
+CHECKLIST_PRUEBAS.md
