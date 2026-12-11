@@ -3,11 +3,11 @@
   "version": "1.0.0",
   "description": "AudioHub Auth & Subscription Core Backend API",
   "type": "module",
-  "main": "dist/server.js",
+  "main": "dist/src/server.js",
   "scripts": {
     "build": "tsc",
     "dev": "tsx watch src/server.ts",
-    "start": "node dist/server.js",
+    "start": "node dist/src/server.js",
     "keys:generate": "tsx scripts/generate-keys.ts",
     "db:migrate": "tsx scripts/migrate.ts",
     "admin:create": "tsx scripts/create-admin.ts",
