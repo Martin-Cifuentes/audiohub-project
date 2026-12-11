@@ -1,0 +1,143 @@
+project:
+  name: "AudioHub Auth & Subscription Core (MVP)"
+  version: "1.0.0"
+  goal: "Sistema de autenticación, control estricto de dispositivo único, gestión de suscripciones y panel administrativo local separado."
+
+architecture:
+  components:
+    - name: "Database"
+      tech: "PostgreSQL (Supabase / Neon)"
+      responsibility: "Persistencia de usuarios, roles, sesiones activas, dispositivos y auditoría."
+    - name: "Backend API"
+      tech: "Node.js (Fastify/Express) o Python (FastAPI)"
+      hosting: "Render / Railway / Cloud Run"
+      responsibility: "Lógica de negocio, RBAC, emisión de JWT asimétricos (Ed25519), control de reloj del servidor."
+    - name: "User Desktop App"
+      tech: "Tauri (Rust backend + React/TypeScript frontend)"
+      target_os: ["Windows", "macOS"]
+      responsibility: "Login/Signup, lectura de machine_id, verificación offline/online, heartbeat, pantalla 'Hola mundo'."
+    - name: "Admin Desktop App"
+      tech: "Tauri (Rust + React/TypeScript)"
+      deployment: "Local en el computador del administrador (sin despliegue web público)"
+      responsibility: "Gestión exclusiva de usuarios, estados de suscripción y tiempos de expiración consumiendo la API en la nube."
+
+database_schema:
+  tables:
+    users:
+      columns:
+        id: "UUID PRIMARY KEY"
+        email: "VARCHAR(255) UNIQUE NOT NULL"
+        password_hash: "TEXT NOT NULL (Argon2id o bcrypt)"
+        role: "ENUM('user', 'admin') DEFAULT 'user'"
+        subscription_status: "ENUM('active', 'expired', 'suspended') DEFAULT 'expired'"
+        subscription_expires_at: "TIMESTAMPTZ NULL"
+        max_devices: "INTEGER DEFAULT 1"
+        active_session_id: "UUID NULL"
+        created_at: "TIMESTAMPTZ DEFAULT NOW()"
+        updated_at: "TIMESTAMPTZ DEFAULT NOW()"
+
+    user_devices:
+      columns:
+        id: "UUID PRIMARY KEY"
+        user_id: "UUID REFERENCES users(id) ON DELETE CASCADE"
+        machine_id_hash: "VARCHAR(64) NOT NULL (SHA-256 del hardware ID)"
+        device_name: "VARCHAR(120)"
+        is_active: "BOOLEAN DEFAULT TRUE"
+        last_seen_at: "TIMESTAMPTZ DEFAULT NOW()"
+        unlinked_at: "TIMESTAMPTZ NULL"
+
+    audit_logs:
+      columns:
+        id: "UUID PRIMARY KEY"
+        actor_id: "UUID REFERENCES users(id)"
+        action: "VARCHAR(100) (ej. 'ADMIN_EXTEND_SUB', 'DEVICE_UNLINK', 'CLOCK_TAMPER')"
+        target_user_id: "UUID NULL"
+        metadata: "JSONB"
+        created_at: "TIMESTAMPTZ DEFAULT NOW()"
+
+security_and_anti_tampering:
+  cryptography:
+    jwt_algorithm: "EdDSA (Ed25519)"
+    private_key_location: "Solo en variables de entorno del Backend"
+    public_key_location: "Embebida en el código compilado de Rust en la User Desktop App"
+  session_rules:
+    single_device_enforcement: "Solo 1 machine_id activo por usuario (max_devices = 1)."
+    token_expiration_rule: "exp = min(now + offline_grace_days, subscription_expires_at)"
+    offline_grace_days: 7
+    heartbeat_interval_seconds: 60
+  clock_tampering_protection:
+    runtime: "Uso de reloj monotónico (Rust std::time::Instant) para descontar TTL en memoria."
+    offline_persistence: "Guardar last_verified_timestamp cifrado localmente. Si os_time < last_verified_timestamp -> bloquear acceso hasta reconectar."
+  network_security:
+    rate_limiting: "Máximo 5 intentos de login por minuto por IP."
+    mitm_protection: "HTTPS obligatorio + validación de firma asimétrica + Certificate Pinning en cliente Rust."
+    admin_protection: "RBAC estricto en middleware del backend (role == 'admin') + 2FA TOTP obligatorio + sin exposición web del panel."
+
+backend_api:
+  public_and_user_endpoints:
+    - method: "POST"
+      path: "/api/v1/auth/signup"
+      payload: ["email", "password"]
+      behavior: "Crea cuenta con role='user' y subscription_status='expired' (o trial inicial configurable)."
+    - method: "POST"
+      path: "/api/v1/auth/login"
+      payload: ["email", "password", "machine_id_hash", "device_name"]
+      validations:
+        - "Credenciales válidas."
+        - "subscription_status == 'active' AND subscription_expires_at > NOW()."
+        - "Verifica límite de 1 dispositivo. Si ya existe otro activo, retorna 403 con opción de desvincular."
+      response: "JWT firmado (user_id, machine_id_hash, session_id, exp) + server_time + ttl_seconds."
+    - method: "POST"
+      path: "/api/v1/auth/heartbeat"
+      auth: "Bearer JWT"
+      behavior: "Valida session_id activo, suscripción vigente y devuelve nuevo JWT refrescado y ttl_seconds."
+    - method: "POST"
+      path: "/api/v1/devices/unlink"
+      auth: "Bearer JWT"
+      behavior: "Desvincula el dispositivo actual e invalida active_session_id."
+
+  admin_endpoints:
+    middleware: "requireAuth + requireRole('admin') + verify2FA"
+    routes:
+      - method: "POST"
+        path: "/api/v1/admin/login"
+        payload: ["email", "password", "totp_code"]
+      - method: "GET"
+        path: "/api/v1/admin/users"
+        query_params: ["search", "status", "page"]
+        response: "Lista paginada de usuarios con email, estado, fecha de expiración y dispositivo activo."
+      - method: "PATCH"
+        path: "/api/v1/admin/users/:id/subscription"
+        payload: ["subscription_status", "subscription_expires_at", "max_devices"]
+        behavior: "Actualiza suscripción y registra cambio en audit_logs."
+      - method: "POST"
+        path: "/api/v1/admin/users/:id/revoke-session"
+        behavior: "Fuerza cierre de sesión inmediato y desvincula dispositivo del usuario."
+
+user_desktop_app:
+  rust_core_modules:
+    - "hardware_id: Extrae UID del sistema (crate machine-uid) y aplica SHA-256."
+    - "license_verifier: Verifica firma Ed25519, machine_id_hash y marca de agua de reloj."
+    - "session_watcher: Hilo en segundo plano con reloj monotónico y heartbeat cada 60s."
+  screens:
+    - name: "Login / Signup"
+      elements: ["Inputs email/password", "Toggle Login/Registro", "Modal de límite de dispositivo alcanzado"]
+    - name: "Main (MVP)"
+      elements:
+        - "Texto principal: 'Hola mundo'"
+        - "Indicador de tiempo restante de suscripción"
+        - "ID de dispositivo actual (recortado)"
+        - "Botón 'Cerrar sesión y desvincular este equipo'"
+    - name: "Locked / Expired"
+      elements: ["Mensaje de suscripción expirada o reloj manipulado", "Botón reintentar conexión"]
+
+admin_desktop_app:
+  deployment: "Binario local de escritorio (Tauri) conectado vía HTTPS a la API en la nube."
+  screens:
+    - name: "Admin Login"
+      elements: ["Email", "Password", "Código 2FA (TOTP)"]
+    - name: "Users Dashboard"
+      elements:
+        - "Buscador por correo y filtro por estado (Activo / Expirado / Suspendido)"
+        - "Tabla de usuarios: Email, Estado, Fecha de expiración, Dispositivo vinculado"
+        - "Acciones rápidas por fila: Activar/Suspender, +30 días, Selector de fecha exacta, Revocar dispositivo"

@@ -1,0 +1,44 @@
+use sha2::{Digest, Sha256};
+
+pub fn compute_machine_id_hash() -> Result<String, String> {
+    let raw_uid = machine_uid::get()
+        .map_err(|e| format!("No se pudo obtener el identificador de hardware: {e}"))?;
+
+    let mut hasher = Sha256::new();
+    hasher.update(raw_uid.as_bytes());
+    let digest = hasher.finalize();
+    Ok(hex::encode(digest))
+}
+
+pub fn short_device_id(machine_id_hash: &str) -> String {
+    if machine_id_hash.len() <= 14 {
+        return machine_id_hash.to_string();
+    }
+    format!(
+        "{}...{}",
+        &machine_id_hash[..8],
+        &machine_id_hash[machine_id_hash.len() - 4..]
+    )
+}
+
+pub fn get_device_name() -> String {
+    hostname::get()
+        .ok()
+        .and_then(|s| s.into_string().ok())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "AudioHub Desktop".to_string())
+        .chars()
+        .take(120)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_device_id_truncates_sha256() {
+        let hash = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e9f0e";
+        assert_eq!(short_device_id(hash), "a1b2c3d4...9f0e");
+    }
+}
