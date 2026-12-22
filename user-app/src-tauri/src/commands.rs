@@ -1,6 +1,7 @@
-use crate::api_client::ApiError;
+use crate::api_client::{ApiError, PluginDownloadResponse, PluginsListResponse};
 use crate::error::CommandError;
 use crate::hardware_id::short_device_id;
+use crate::plugin_manager::{self, PluginBundleInfo};
 use crate::session_watcher::{AppCore, RuntimeMode, UiSessionState, SESSION_EVENT_NAME};
 use std::sync::Arc;
 use std::time::Duration;
@@ -109,6 +110,7 @@ pub async fn unlink_and_logout(
     }
 
     core.storage.clear();
+    plugin_manager::remove_shared_license();
     {
         let mut rt = core.runtime.write().await;
         rt.status = RuntimeMode::Unauthenticated;
@@ -135,4 +137,117 @@ pub async fn retry_connection(
     let state = core.perform_heartbeat().await;
     let _ = app_handle.emit(SESSION_EVENT_NAME, &state);
     Ok(state)
+}
+
+async fn require_active_jwt(core: &AppCore) -> Result<String, CommandError> {
+    let rt = core.runtime.read().await;
+    rt.jwt
+        .clone()
+        .ok_or_else(|| CommandError::new("UNAUTHORIZED", "Debes iniciar sesión para continuar."))
+}
+
+#[tauri::command]
+pub fn get_system_os() -> String {
+    plugin_manager::get_system_os().to_string()
+}
+
+#[tauri::command]
+pub async fn fetch_plugins(
+    category: Option<String>,
+    search: Option<String>,
+    tag: Option<String>,
+    core: State<'_, Arc<AppCore>>,
+) -> Result<PluginsListResponse, CommandError> {
+    let jwt = require_active_jwt(&core).await?;
+    core.api
+        .fetch_plugins(&jwt, category.as_deref(), search.as_deref(), tag.as_deref())
+        .await
+        .map_err(|e| match e {
+            ApiError::Network(msg) => CommandError::new("NETWORK_ERROR", msg),
+            ApiError::Api { code, message, .. } => CommandError::new(code, message),
+        })
+}
+
+#[tauri::command]
+pub async fn get_plugin_download_url(
+    plugin_id: String,
+    os: String,
+    core: State<'_, Arc<AppCore>>,
+) -> Result<PluginDownloadResponse, CommandError> {
+    let jwt = require_active_jwt(&core).await?;
+    core.api
+        .get_plugin_download_url(&jwt, &plugin_id, &os)
+        .await
+        .map_err(|e| match e {
+            ApiError::Network(msg) => CommandError::new("NETWORK_ERROR", msg),
+            ApiError::Api { code, message, .. } => CommandError::new(code, message),
+        })
+}
+
+#[tauri::command]
+pub fn scan_local_plugins(plugins: Vec<PluginBundleInfo>) -> Result<Vec<String>, CommandError> {
+    let paths = plugin_manager::resolve_platform_paths()
+        .map_err(|e| CommandError::new("PATH_ERROR", e))?;
+    Ok(plugin_manager::scan_local_plugins_in(&paths, &plugins))
+}
+
+#[tauri::command]
+pub async fn install_plugin(
+    app_handle: AppHandle,
+    plugin_id: String,
+    version: String,
+    download_url: String,
+    bundle_name_vst3: String,
+    bundle_name_au: Option<String>,
+    sha256_checksum: Option<String>,
+) -> Result<(), CommandError> {
+    plugin_manager::install_plugin(
+        &app_handle,
+        &plugin_id,
+        &version,
+        &download_url,
+        &bundle_name_vst3,
+        bundle_name_au.as_deref(),
+        sha256_checksum.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn remove_plugin(
+    bundle_name_vst3: String,
+    bundle_name_au: Option<String>,
+) -> Result<(), CommandError> {
+    plugin_manager::remove_plugin(&bundle_name_vst3, bundle_name_au.as_deref())
+}
+
+#[tauri::command]
+pub async fn activate_plugin(
+    plugin_id: String,
+    installed_version: Option<String>,
+    core: State<'_, Arc<AppCore>>,
+) -> Result<(), CommandError> {
+    let jwt = require_active_jwt(&core).await?;
+    core.api
+        .activate_plugin(&jwt, &plugin_id, installed_version.as_deref())
+        .await
+        .map_err(|e| match e {
+            ApiError::Network(msg) => CommandError::new("NETWORK_ERROR", msg),
+            ApiError::Api { code, message, .. } => CommandError::new(code, message),
+        })
+}
+
+#[tauri::command]
+pub async fn deactivate_plugin(
+    plugin_id: String,
+    core: State<'_, Arc<AppCore>>,
+) -> Result<(), CommandError> {
+    let jwt = require_active_jwt(&core).await?;
+    core.api
+        .deactivate_plugin(&jwt, &plugin_id)
+        .await
+        .map_err(|e| match e {
+            ApiError::Network(msg) => CommandError::new("NETWORK_ERROR", msg),
+            ApiError::Api { code, message, .. } => CommandError::new(code, message),
+        })
 }

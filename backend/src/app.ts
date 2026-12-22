@@ -17,11 +17,15 @@ import { registerAuthRoutes } from './modules/auth/auth.routes.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { registerDevicesRoutes } from './modules/devices/devices.routes.js';
 import { DevicesService } from './modules/devices/devices.service.js';
+import { registerPluginsRoutes } from './modules/plugins/plugins.routes.js';
+import { PluginsService } from './modules/plugins/plugins.service.js';
 import { JwtService } from './security/jwt.js';
+import { R2StorageService, type PresignedUrlProvider } from './storage/r2.js';
 
 export async function buildApp(params: {
   env: AppEnv;
   pool: DbPool;
+  r2?: PresignedUrlProvider;
   logger?: boolean;
 }): Promise<FastifyInstance> {
   const { env, pool } = params;
@@ -99,10 +103,13 @@ export async function buildApp(params: {
   const authService = new AuthService(pool, jwtService, env);
   const devicesService = new DevicesService(pool);
   const adminService = new AdminService(pool, jwtService, env);
+  const r2Service = params.r2 ?? new R2StorageService(env);
+  const pluginsService = new PluginsService(pool, r2Service);
 
   registerAuthRoutes(app, authService, requireAuth, env);
   registerDevicesRoutes(app, devicesService, requireAuth);
   registerAdminRoutes(app, adminService, requireAdmin, env);
+  registerPluginsRoutes(app, pluginsService, requireAuth, requireAdmin);
 
   return app;
 }

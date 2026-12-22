@@ -32,6 +32,10 @@ pub fn run() {
             commands::fetch_users,
             commands::update_user_subscription,
             commands::revoke_user_session,
+            commands::fetch_admin_plugins,
+            commands::create_plugin,
+            commands::update_plugin,
+            commands::delete_plugin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri admin application");

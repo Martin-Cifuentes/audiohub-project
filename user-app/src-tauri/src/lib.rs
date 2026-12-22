@@ -4,6 +4,7 @@ mod config;
 mod error;
 mod hardware_id;
 mod license_verifier;
+mod plugin_manager;
 mod session_watcher;
 mod storage;
 
@@ -54,6 +55,14 @@ pub fn run() {
             commands::login_force_unlink,
             commands::unlink_and_logout,
             commands::retry_connection,
+            commands::get_system_os,
+            commands::fetch_plugins,
+            commands::get_plugin_download_url,
+            commands::scan_local_plugins,
+            commands::install_plugin,
+            commands::remove_plugin,
+            commands::activate_plugin,
+            commands::deactivate_plugin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

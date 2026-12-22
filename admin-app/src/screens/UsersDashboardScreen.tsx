@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useState } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import { SubscriptionModal } from '../components/SubscriptionModal';
+import { PluginsAdminPanel } from './PluginsAdminPanel';
 import type {
   AdminError,
   AdminUserItem,
@@ -19,6 +20,7 @@ function shortHash(hash: string): string {
 }
 
 export function UsersDashboardScreen({ onLogout }: UsersDashboardScreenProps) {
+  const [activeTab, setActiveTab] = useState<'users' | 'plugins'>('users');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -137,7 +139,7 @@ export function UsersDashboardScreen({ onLogout }: UsersDashboardScreenProps) {
     <div className="dashboard">
       <header className="topbar">
         <div>
-          <h1>AudioHub — Gestión de Suscripciones</h1>
+          <h1>AudioHub — Consola de Administración</h1>
           <span className="muted">Panel local de administración</span>
         </div>
         <button type="button" className="btn secondary" onClick={handleLogout}>
@@ -145,6 +147,27 @@ export function UsersDashboardScreen({ onLogout }: UsersDashboardScreenProps) {
         </button>
       </header>
 
+      <div className="admin-tabs">
+        <button
+          type="button"
+          className={activeTab === 'users' ? 'tab active' : 'tab'}
+          onClick={() => setActiveTab('users')}
+        >
+          Usuarios y Suscripciones
+        </button>
+        <button
+          type="button"
+          className={activeTab === 'plugins' ? 'tab active' : 'tab'}
+          onClick={() => setActiveTab('plugins')}
+        >
+          Catálogo de Plugins
+        </button>
+      </div>
+
+      {activeTab === 'plugins' ? (
+        <PluginsAdminPanel onUnauthorized={onLogout} />
+      ) : (
+        <>
       <section className="filters">
         <input
           type="search"
@@ -317,6 +340,8 @@ export function UsersDashboardScreen({ onLogout }: UsersDashboardScreenProps) {
             }
           }}
         />
+      )}
+        </>
       )}
     </div>
   );

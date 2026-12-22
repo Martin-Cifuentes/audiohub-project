@@ -36,6 +36,14 @@ const envSchema = z.object({
 
   LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(5),
   LOGIN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
+
+  // Cloudflare R2 (opcionales al arranque para no bloquear tests/dev local; obligatorias al firmar descargas)
+  R2_ACCOUNT_ID: z.string().trim().optional(),
+  R2_ACCESS_KEY_ID: z.string().trim().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().trim().optional(),
+  R2_BUCKET_NAME: z.string().trim().min(1).default('audiohub-plugins'),
+  R2_PUBLIC_ASSETS_URL: z.string().trim().url().optional().or(z.literal('')),
+  R2_PRESIGNED_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
 });
 
 export type AppEnv = z.infer<typeof envSchema>;

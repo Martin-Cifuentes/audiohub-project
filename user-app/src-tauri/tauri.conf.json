@@ -13,13 +13,20 @@
     "windows": [
       {
         "title": "AudioHub",
-        "width": 520,
-        "height": 640,
-        "resizable": false
+        "width": 1040,
+        "height": 720,
+        "minWidth": 820,
+        "minHeight": 600,
+        "resizable": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:"
     }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.ico"]
   }
 }

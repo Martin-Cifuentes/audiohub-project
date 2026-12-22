@@ -103,6 +103,83 @@ pub struct UpdateSubscriptionResponse {
     pub user: UpdatedUserSummary,
 }
 
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AdminPluginItem {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub description: String,
+    pub version: String,
+    pub image_url: String,
+    pub r2_key_windows: Option<String>,
+    pub r2_key_macos: Option<String>,
+    pub bundle_name_vst3: String,
+    pub bundle_name_au: Option<String>,
+    pub file_size_win_bytes: Option<u64>,
+    pub file_size_mac_bytes: Option<u64>,
+    pub sha256_win: Option<String>,
+    pub sha256_mac: Option<String>,
+    pub is_published: bool,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AdminPluginsListResponse {
+    pub items: Vec<AdminPluginItem>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct AdminPluginResponse {
+    pub plugin: AdminPluginItem,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct CreatePluginPayload {
+    pub slug: String,
+    pub name: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub description: String,
+    pub version: String,
+    pub image_url: String,
+    pub r2_key_windows: Option<String>,
+    pub r2_key_macos: Option<String>,
+    pub bundle_name_vst3: String,
+    pub bundle_name_au: Option<String>,
+    pub is_published: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct UpdatePluginPayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slug: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r2_key_windows: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r2_key_macos: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_name_vst3: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_name_au: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_published: Option<bool>,
+}
+
 #[derive(Debug)]
 struct SpkiPinningVerifier {
     inner: Arc<WebPkiServerVerifier>,
@@ -302,6 +379,100 @@ impl AdminApiClient {
             .client
             .post(&url)
             .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| AdminError::new("NETWORK_ERROR", format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return Ok(());
+        }
+
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn fetch_plugins(&self, token: &str) -> Result<AdminPluginsListResponse, AdminError> {
+        let url = format!("{}/api/v1/admin/plugins", self.base_url);
+        let resp = self
+            .client
+            .get(&url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| AdminError::new("NETWORK_ERROR", format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return resp
+                .json::<AdminPluginsListResponse>()
+                .await
+                .map_err(|e| AdminError::new("PARSE_ERROR", format!("Respuesta inválida: {e}")));
+        }
+
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn create_plugin(
+        &self,
+        token: &str,
+        payload: &CreatePluginPayload,
+    ) -> Result<AdminPluginResponse, AdminError> {
+        let url = format!("{}/api/v1/admin/plugins", self.base_url);
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(token)
+            .json(payload)
+            .send()
+            .await
+            .map_err(|e| AdminError::new("NETWORK_ERROR", format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return resp
+                .json::<AdminPluginResponse>()
+                .await
+                .map_err(|e| AdminError::new("PARSE_ERROR", format!("Respuesta inválida: {e}")));
+        }
+
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn update_plugin(
+        &self,
+        token: &str,
+        plugin_id: &str,
+        payload: &UpdatePluginPayload,
+    ) -> Result<AdminPluginResponse, AdminError> {
+        let url = format!("{}/api/v1/admin/plugins/{plugin_id}", self.base_url);
+        let resp = self
+            .client
+            .patch(&url)
+            .bearer_auth(token)
+            .json(payload)
+            .send()
+            .await
+            .map_err(|e| AdminError::new("NETWORK_ERROR", format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return resp
+                .json::<AdminPluginResponse>()
+                .await
+                .map_err(|e| AdminError::new("PARSE_ERROR", format!("Respuesta inválida: {e}")));
+        }
+
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn delete_plugin(
+        &self,
+        token: &str,
+        plugin_id: &str,
+        hard: bool,
+    ) -> Result<(), AdminError> {
+        let url = format!("{}/api/v1/admin/plugins/{plugin_id}", self.base_url);
+        let resp = self
+            .client
+            .delete(&url)
+            .bearer_auth(token)
+            .query(&[("hard", if hard { "true" } else { "false" })])
             .send()
             .await
             .map_err(|e| AdminError::new("NETWORK_ERROR", format!("Error de red: {e}")))?;

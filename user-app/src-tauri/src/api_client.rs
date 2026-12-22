@@ -84,6 +84,48 @@ pub struct HeartbeatResponse {
     pub subscription_expires_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginCatalogItem {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    pub category: String,
+    pub tags: Vec<String>,
+    pub description: String,
+    pub version: String,
+    pub image_url: String,
+    pub bundle_name_vst3: String,
+    pub bundle_name_au: Option<String>,
+    pub has_windows: bool,
+    pub has_macos: bool,
+    pub file_size_win_bytes: Option<u64>,
+    pub file_size_mac_bytes: Option<u64>,
+    pub is_active: bool,
+    pub installed_version: Option<String>,
+    pub activated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginsListResponse {
+    pub items: Vec<PluginCatalogItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginDownloadResponse {
+    pub download_url: String,
+    pub version: String,
+    pub bundle_name_vst3: String,
+    pub bundle_name_au: Option<String>,
+    pub sha256_checksum: Option<String>,
+    pub expires_in_seconds: u64,
+}
+
+#[derive(Debug, Serialize)]
+struct ActivatePluginRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    installed_version: Option<&'a str>,
+}
+
 #[derive(Debug)]
 struct SpkiPinningVerifier {
     inner: Arc<WebPkiServerVerifier>,
@@ -265,6 +307,103 @@ impl ApiClient {
         let resp = self
             .client
             .post(&url)
+            .bearer_auth(jwt)
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return Ok(());
+        }
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn fetch_plugins(
+        &self,
+        jwt: &str,
+        category: Option<&str>,
+        search: Option<&str>,
+        tag: Option<&str>,
+    ) -> Result<PluginsListResponse, ApiError> {
+        let url = format!("{}/api/v1/plugins", self.base_url);
+        let mut req = self.client.get(&url).bearer_auth(jwt);
+
+        if let Some(c) = category.filter(|v| !v.trim().is_empty()) {
+            req = req.query(&[("category", c.trim())]);
+        }
+        if let Some(s) = search.filter(|v| !v.trim().is_empty()) {
+            req = req.query(&[("search", s.trim())]);
+        }
+        if let Some(t) = tag.filter(|v| !v.trim().is_empty()) {
+            req = req.query(&[("tag", t.trim())]);
+        }
+
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return resp
+                .json::<PluginsListResponse>()
+                .await
+                .map_err(|e| ApiError::Network(format!("Respuesta inválida: {e}")));
+        }
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn get_plugin_download_url(
+        &self,
+        jwt: &str,
+        plugin_id: &str,
+        os: &str,
+    ) -> Result<PluginDownloadResponse, ApiError> {
+        let url = format!("{}/api/v1/plugins/{plugin_id}/download", self.base_url);
+        let resp = self
+            .client
+            .get(&url)
+            .bearer_auth(jwt)
+            .query(&[("os", os)])
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return resp
+                .json::<PluginDownloadResponse>()
+                .await
+                .map_err(|e| ApiError::Network(format!("Respuesta inválida: {e}")));
+        }
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn activate_plugin(
+        &self,
+        jwt: &str,
+        plugin_id: &str,
+        installed_version: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/api/v1/plugins/{plugin_id}/activate", self.base_url);
+        let resp = self
+            .client
+            .post(&url)
+            .bearer_auth(jwt)
+            .json(&ActivatePluginRequest { installed_version })
+            .send()
+            .await
+            .map_err(|e| ApiError::Network(format!("Error de red: {e}")))?;
+
+        if resp.status().is_success() {
+            return Ok(());
+        }
+        Err(Self::parse_error(resp).await)
+    }
+
+    pub async fn deactivate_plugin(&self, jwt: &str, plugin_id: &str) -> Result<(), ApiError> {
+        let url = format!("{}/api/v1/plugins/{plugin_id}/activate", self.base_url);
+        let resp = self
+            .client
+            .delete(&url)
             .bearer_auth(jwt)
             .send()
             .await

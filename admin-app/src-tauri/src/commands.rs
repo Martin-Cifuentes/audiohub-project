@@ -1,6 +1,7 @@
 use crate::api_client::{
-    AdminApiClient, AdminError, UpdateSubscriptionPayload, UpdateSubscriptionResponse,
-    UsersPageResponse,
+    AdminApiClient, AdminError, AdminPluginResponse, AdminPluginsListResponse,
+    CreatePluginPayload, UpdatePluginPayload, UpdateSubscriptionPayload,
+    UpdateSubscriptionResponse, UsersPageResponse,
 };
 use std::sync::Arc;
 use tauri::State;
@@ -95,4 +96,41 @@ pub async fn revoke_user_session(
 ) -> Result<(), AdminError> {
     let token = state.require_token().await?;
     state.api.revoke_session(&token, &user_id).await
+}
+
+#[tauri::command]
+pub async fn fetch_admin_plugins(
+    state: State<'_, Arc<AdminState>>,
+) -> Result<AdminPluginsListResponse, AdminError> {
+    let token = state.require_token().await?;
+    state.api.fetch_plugins(&token).await
+}
+
+#[tauri::command]
+pub async fn create_plugin(
+    payload: CreatePluginPayload,
+    state: State<'_, Arc<AdminState>>,
+) -> Result<AdminPluginResponse, AdminError> {
+    let token = state.require_token().await?;
+    state.api.create_plugin(&token, &payload).await
+}
+
+#[tauri::command]
+pub async fn update_plugin(
+    plugin_id: String,
+    payload: UpdatePluginPayload,
+    state: State<'_, Arc<AdminState>>,
+) -> Result<AdminPluginResponse, AdminError> {
+    let token = state.require_token().await?;
+    state.api.update_plugin(&token, &plugin_id, &payload).await
+}
+
+#[tauri::command]
+pub async fn delete_plugin(
+    plugin_id: String,
+    hard: bool,
+    state: State<'_, Arc<AdminState>>,
+) -> Result<(), AdminError> {
+    let token = state.require_token().await?;
+    state.api.delete_plugin(&token, &plugin_id, hard).await
 }

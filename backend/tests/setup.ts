@@ -3,6 +3,8 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
 import type { AppEnv } from '../src/config/env.js';
 import type { DbClient, DbPool, QueryResult } from '../src/db/pool.js';
+import { JwtService } from '../src/security/jwt.js';
+import type { PresignedUrlProvider } from '../src/storage/r2.js';
 import { hashPassword } from '../src/security/password.js';
 import { encryptTotpSecret } from '../src/security/totp.js';
 import * as OTPAuth from 'otpauth';
@@ -41,6 +43,35 @@ export interface MockAuditLog {
   created_at: Date;
 }
 
+export interface MockPlugin {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  tags: string[];
+  description: string;
+  version: string;
+  image_url: string;
+  r2_key_windows: string | null;
+  r2_key_macos: string | null;
+  bundle_name_vst3: string;
+  bundle_name_au: string | null;
+  file_size_win_bytes: number | null;
+  file_size_mac_bytes: number | null;
+  sha256_win: string | null;
+  sha256_mac: string | null;
+  is_published: boolean;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface MockUserActivePlugin {
+  user_id: string;
+  plugin_id: string;
+  installed_version: string;
+  activated_at: Date;
+}
+
 /**
  * Pool en memoria que implementa las consultas SQL del MVP para pruebas
  * deterministas de integración HTTP + criptografía + reglas de negocio.
@@ -49,6 +80,8 @@ export class InMemoryDbPool implements DbPool {
   users: MockUser[] = [];
   devices: MockDevice[] = [];
   auditLogs: MockAuditLog[] = [];
+  plugins: MockPlugin[] = [];
+  userActivePlugins: MockUserActivePlugin[] = [];
   private txLock: Promise<void> = Promise.resolve();
 
   private snapshot() {
@@ -56,6 +89,8 @@ export class InMemoryDbPool implements DbPool {
       users: this.users.map((u) => ({ ...u })),
       devices: this.devices.map((d) => ({ ...d })),
       auditLogs: this.auditLogs.map((a) => ({ ...a })),
+      plugins: this.plugins.map((p) => ({ ...p, tags: [...p.tags] })),
+      userActivePlugins: this.userActivePlugins.map((u) => ({ ...u })),
     };
   }
 
@@ -63,6 +98,8 @@ export class InMemoryDbPool implements DbPool {
     this.users = snap.users;
     this.devices = snap.devices;
     this.auditLogs = snap.auditLogs;
+    this.plugins = snap.plugins;
+    this.userActivePlugins = snap.userActivePlugins;
   }
 
   async connect(): Promise<DbClient> {
@@ -328,6 +365,185 @@ export class InMemoryDbPool implements DbPool {
       return { rows: filtered as unknown as T[], rowCount: filtered.length };
     }
 
+    // --- PLUGINS QUERIES ---
+    // SELECT id FROM plugins WHERE slug = $1
+    if (sql.startsWith('SELECT id FROM plugins WHERE slug = $1')) {
+      const slug = params[0] as string;
+      const found = this.plugins.filter((p) => p.slug === slug).map((p) => ({ id: p.id }));
+      return { rows: found as unknown as T[], rowCount: found.length };
+    }
+
+    // INSERT INTO plugins (...)
+    if (sql.startsWith('INSERT INTO plugins')) {
+      const now = new Date();
+      const plugin: MockPlugin = {
+        id: randomUUID(),
+        slug: params[0] as string,
+        name: params[1] as string,
+        category: params[2] as string,
+        tags: [...((params[3] as string[]) ?? [])],
+        description: params[4] as string,
+        version: params[5] as string,
+        image_url: params[6] as string,
+        r2_key_windows: (params[7] as string | null) ?? null,
+        r2_key_macos: (params[8] as string | null) ?? null,
+        bundle_name_vst3: params[9] as string,
+        bundle_name_au: (params[10] as string | null) ?? null,
+        file_size_win_bytes: (params[11] as number | null) ?? null,
+        file_size_mac_bytes: (params[12] as number | null) ?? null,
+        sha256_win: (params[13] as string | null) ?? null,
+        sha256_mac: (params[14] as string | null) ?? null,
+        is_published: Boolean(params[15]),
+        created_at: now,
+        updated_at: now,
+      };
+      this.plugins.push(plugin);
+      return { rows: [{ ...plugin }] as unknown as T[], rowCount: 1 };
+    }
+
+    // SELECT ... FROM plugins WHERE id = $1 AND is_published = TRUE
+    if (sql.includes('FROM plugins WHERE id = $1 AND is_published = TRUE')) {
+      const id = params[0] as string;
+      const found = this.plugins
+        .filter((p) => p.id === id && p.is_published)
+        .map((p) => ({ ...p }));
+      return { rows: found as unknown as T[], rowCount: found.length };
+    }
+
+    // SELECT ... FROM plugins WHERE id = $1
+    if (sql.includes('FROM plugins WHERE id = $1')) {
+      const id = params[0] as string;
+      const found = this.plugins
+        .filter((p) => p.id === id)
+        .map((p) => ({ ...p }));
+      return { rows: found as unknown as T[], rowCount: found.length };
+    }
+
+    // UPDATE plugins SET is_published = FALSE WHERE id = $1
+    if (sql.startsWith('UPDATE plugins SET is_published = FALSE WHERE id = $1')) {
+      const id = params[0] as string;
+      const p = this.plugins.find((x) => x.id === id);
+      if (p) {
+        p.is_published = false;
+        p.updated_at = new Date();
+      }
+      return { rows: [], rowCount: p ? 1 : 0 };
+    }
+
+    // UPDATE plugins SET slug = $2 ...
+    if (sql.startsWith('UPDATE plugins SET slug = $2')) {
+      const id = params[0] as string;
+      const p = this.plugins.find((x) => x.id === id);
+      if (!p) return { rows: [], rowCount: 0 };
+      p.slug = params[1] as string;
+      p.name = params[2] as string;
+      p.category = params[3] as string;
+      p.tags = [...((params[4] as string[]) ?? [])];
+      p.description = params[5] as string;
+      p.version = params[6] as string;
+      p.image_url = params[7] as string;
+      p.r2_key_windows = (params[8] as string | null) ?? null;
+      p.r2_key_macos = (params[9] as string | null) ?? null;
+      p.bundle_name_vst3 = params[10] as string;
+      p.bundle_name_au = (params[11] as string | null) ?? null;
+      p.file_size_win_bytes = (params[12] as number | null) ?? null;
+      p.file_size_mac_bytes = (params[13] as number | null) ?? null;
+      p.sha256_win = (params[14] as string | null) ?? null;
+      p.sha256_mac = (params[15] as string | null) ?? null;
+      p.is_published = Boolean(params[16]);
+      p.updated_at = new Date();
+      return { rows: [{ ...p }] as unknown as T[], rowCount: 1 };
+    }
+
+    // DELETE FROM plugins WHERE id = $1
+    if (sql.startsWith('DELETE FROM plugins WHERE id = $1')) {
+      const id = params[0] as string;
+      const before = this.plugins.length;
+      this.plugins = this.plugins.filter((p) => p.id !== id);
+      this.userActivePlugins = this.userActivePlugins.filter((u) => u.plugin_id !== id);
+      return { rows: [], rowCount: before - this.plugins.length };
+    }
+
+    // Admin list all plugins
+    if (sql.includes('FROM plugins ORDER BY created_at DESC')) {
+      const sorted = [...this.plugins]
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
+        .map((p) => ({ ...p }));
+      return { rows: sorted as unknown as T[], rowCount: sorted.length };
+    }
+
+    // User list published plugins with LEFT JOIN user_active_plugins
+    if (sql.includes('FROM plugins p LEFT JOIN user_active_plugins uap')) {
+      const userId = params[0] as string;
+      let idx = 1;
+      let list = this.plugins.filter((p) => p.is_published);
+
+      if (sql.includes('LOWER(p.category) =')) {
+        const cat = params[idx++] as string;
+        list = list.filter((p) => p.category.toLowerCase() === cat);
+      }
+      if (sql.includes('unnest(p.tags)')) {
+        const tag = params[idx++] as string;
+        list = list.filter((p) => p.tags.some((t) => t.toLowerCase() === tag));
+      }
+      if (sql.includes('LOWER(p.name) LIKE')) {
+        const pattern = (params[idx++] as string).replace(/%/g, '');
+        list = list.filter(
+          (p) =>
+            p.name.toLowerCase().includes(pattern) ||
+            p.description.toLowerCase().includes(pattern)
+        );
+      }
+
+      const rows = list
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((p) => {
+          const active = this.userActivePlugins.find(
+            (u) => u.user_id === userId && u.plugin_id === p.id
+          );
+          return {
+            ...p,
+            installed_version: active?.installed_version ?? null,
+            activated_at: active?.activated_at ?? null,
+          };
+        });
+      return { rows: rows as unknown as T[], rowCount: rows.length };
+    }
+
+    // INSERT INTO user_active_plugins
+    if (sql.startsWith('INSERT INTO user_active_plugins')) {
+      const [userId, pluginId, installedVersion] = params as [string, string, string];
+      const existing = this.userActivePlugins.find(
+        (u) => u.user_id === userId && u.plugin_id === pluginId
+      );
+      if (existing) {
+        existing.installed_version = installedVersion;
+        existing.activated_at = new Date();
+      } else {
+        this.userActivePlugins.push({
+          user_id: userId,
+          plugin_id: pluginId,
+          installed_version: installedVersion,
+          activated_at: new Date(),
+        });
+      }
+      return { rows: [], rowCount: 1 };
+    }
+
+    // DELETE FROM user_active_plugins
+    if (sql.startsWith('DELETE FROM user_active_plugins')) {
+      const [userId, pluginId] = params as [string, string];
+      const before = this.userActivePlugins.length;
+      this.userActivePlugins = this.userActivePlugins.filter(
+        (u) => !(u.user_id === userId && u.plugin_id === pluginId)
+      );
+      const removed = before - this.userActivePlugins.length;
+      return {
+        rows: (removed > 0 ? [{ plugin_id: pluginId }] : []) as unknown as T[],
+        rowCount: removed,
+      };
+    }
+
     throw new Error(`Consulta SQL no soportada en InMemoryDbPool: ${sql}`);
   }
 
@@ -346,10 +562,14 @@ export class InMemoryDbPool implements DbPool {
   }
 }
 
-export async function createTestContext(overrides?: Partial<AppEnv>): Promise<{
+export async function createTestContext(
+  overrides?: Partial<AppEnv>,
+  r2Override?: PresignedUrlProvider
+): Promise<{
   app: FastifyInstance;
   pool: InMemoryDbPool;
   env: AppEnv;
+  r2: PresignedUrlProvider;
 }> {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519', {
     publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -374,12 +594,25 @@ export async function createTestContext(overrides?: Partial<AppEnv>): Promise<{
     TOTP_ISSUER: 'AudioHub Admin',
     LOGIN_RATE_LIMIT_MAX: 5,
     LOGIN_RATE_LIMIT_WINDOW_MS: 60000,
+    R2_BUCKET_NAME: 'audiohub-plugins-test',
+    R2_PRESIGNED_TTL_SECONDS: 300,
     ...overrides,
   };
 
+  const r2: PresignedUrlProvider = r2Override ?? {
+    ttlSeconds: env.R2_PRESIGNED_TTL_SECONDS,
+    async getDownloadUrl(objectKey: string) {
+      return `https://mock.r2.cloudflarestorage.com/${env.R2_BUCKET_NAME}/${objectKey}?X-Amz-Expires=${env.R2_PRESIGNED_TTL_SECONDS}`;
+    },
+  };
+
   const pool = new InMemoryDbPool();
-  const app = await buildApp({ env, pool, logger: false });
-  return { app, pool, env };
+  const app = await buildApp({ env, pool, r2, logger: false });
+  return { app, pool, env, r2 };
+}
+
+export function _unusedJwtServiceRef() {
+  return JwtService;
 }
 
 export async function seedUser(

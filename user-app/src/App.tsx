@@ -16,21 +16,23 @@ export function App() {
     );
   }
 
+  if (sessionState.status === 'active') {
+    return (
+      <MainScreen
+        deviceIdShort={sessionState.device_id_short}
+        remainingSeconds={sessionState.remaining_seconds}
+        offlineMode={sessionState.offline_mode}
+        onUnlinked={setSessionState}
+      />
+    );
+  }
+
   return (
     <main className="container">
       {sessionState.status === 'unauthenticated' && (
         <AuthScreen
           deviceIdShort={sessionState.device_id_short}
           onAuthenticated={setSessionState}
-        />
-      )}
-
-      {sessionState.status === 'active' && (
-        <MainScreen
-          deviceIdShort={sessionState.device_id_short}
-          remainingSeconds={sessionState.remaining_seconds}
-          offlineMode={sessionState.offline_mode}
-          onUnlinked={setSessionState}
         />
       )}
 

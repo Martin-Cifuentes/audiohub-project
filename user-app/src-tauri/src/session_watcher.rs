@@ -4,6 +4,7 @@ use crate::hardware_id::short_device_id;
 use crate::license_verifier::{
     current_os_unix_secs, verify_clock_watermark, verify_user_jwt, VerifyError,
 };
+use crate::plugin_manager::{remove_shared_license, write_shared_license};
 use crate::storage::{EncryptedStorage, PersistedLicense};
 use serde::Serialize;
 use std::sync::Arc;
@@ -207,6 +208,8 @@ impl AppCore {
             },
         )?;
 
+        let _ = write_shared_license(&token, watermark);
+
         let mut rt = self.runtime.write().await;
         rt.status = RuntimeMode::Active;
         rt.jwt = Some(token);
@@ -269,6 +272,7 @@ impl AppCore {
                 ..
             }) => {
                 self.storage.clear();
+                remove_shared_license();
                 let reason = if code == "SUBSCRIPTION_EXPIRED" || code == "SUBSCRIPTION_SUSPENDED"
                 {
                     LockReason::SubscriptionExpired
